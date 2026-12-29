@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>DIY SkyLink ATC</title>
+  <style>
+    body { font-family: -apple-system, system-ui, sans-serif; background: #0b0f19; color: #e2e8f0; margin: 0; padding: 16px; }
+    .card { background: #131b2e; border: 1px solid #24304d; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .row { display: flex; gap: 8px; }
+    input { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0b0f19; color: #fff; font-size: 16px; }
+    button { padding: 10px 14px; border-radius: 8px; border: none; background: #2563eb; color: #fff; font-weight: 600; font-size: 15px; }
+    .phases { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .phase-btn { background: #1e293b; border: 1px solid #334155; font-size: 14px; padding: 8px 12px; }
+    .phase-btn.active { background: #059669; border-color: #10b981; }
+    #pttBtn { width: 100%; padding: 26px; font-size: 20px; background: #dc2626; margin-top: 12px; border-radius: 12px; -webkit-user-select: none; user-select: none; }
+    #pttBtn.listening { background: #16a34a; box-shadow: 0 0 20px rgba(22, 163, 74, 0.7); }
+    .log { font-family: monospace; font-size: 14px; background: #070a12; padding: 12px; border-radius: 8px; height: 240px; overflow-y: auto; line-height: 1.5; }
+    .pilot { color: #38bdf8; margin-bottom: 6px; }
+    .atc { color: #4ade80; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <h2 style="margin: 0 0 12px 0;">DIY SkyLink ATC</h2>
+
+  <div class="card">
+    <div class="row">
+      <input id="simbriefUser" placeholder="SimBrief Username" autocapitalize="none" />
+      <button onclick="loadSimBrief()">Load</button>
+    </div>
+    <p id="planInfo" style="color:#94a3b8; font-size:13px; margin:10px 0 0 0;">No flight plan loaded yet.</p>
+  </div>
+
+  <div class="card">
+    <strong style="font-size:14px;">Frequency / Phase:</strong>
+    <div class="phases">
+      <button class="phase-btn active" onclick="setPhase('Delivery', this)">Delivery</button>
+      <button class="phase-btn" onclick="setPhase('Ground', this)">Ground</button>
+      <button class="phase-btn" onclick="setPhase('Tower', this)">Tower</button>
+      <button class="phase-btn" onclick="setPhase('Departure', this)">Departure</button>
+      <button class="phase-btn" onclick="setPhase('Approach', this)">Approach</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="log" id="log"></div>
+    <button id="pttBtn">Hold to Talk (PTT)</button>
+  </div>
+
+  <script>
+    let plan = { callsign: "SPEEDBIRD 123", dep: "EGCC", arr: "EGLL", alt: "6000", rwy: "23R", squawk: "4215" };
+    let currentPhase = "Delivery";
+    let listening = false;
+    let transcript = "";
+
+    const logEl = document.getElementById('log');
+    const pttBtn = document.getElementById('pttBtn');
+
+    function addLog(who, text) {
+      logEl.innerHTML += `<div class="${who}"><b>${who.toUpperCase()}:</b> ${text}</div>`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setPhase(phase, btn) {
+      currentPhase = phase;
+      document.querySelectorAll('.phase-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      addLog('atc', `Switched to ${plan.dep} ${phase}.`);
+    }
+
+    async function loadSimBrief() {
+      const user = document.getElementById('simbriefUser').value.trim();
+      if (!user) return;
+      document.getElementById('planInfo').innerText = "Loading...";
+      try {
+        const res = await fetch(`https://www.simbrief.com/api/xml.fetcher.php?username=${encodeURIComponent(user)}&json=1`);
+        const data = await res.json();
+        plan.callsign = data.atc?.callsign || "CALLSIGN";
+        plan.dep = data.origin?.icao_code || "EGCC";
+        plan.arr = data.destination?.icao_code || "EGLL";
+        plan.rwy = data.origin?.plan_rwy || "23R";
+        plan.alt = data.general?.initial_altitude || "6000";
+        document.getElementById('planInfo').innerText =
+          `${plan.callsign} | ${plan.dep} RWY ${plan.rwy} → ${plan.arr} | FL${Math.round(plan.alt / 100)}`;
+        addLog('atc', `Plan loaded for ${plan.callsign}. Ready on ${currentPhase}.`);
+      } catch (e) {
+        document.getElementById('planInfo').innerText = "Failed to load. Check SimBrief username & internet.";
+      }
+    }
+
+    function generateATCReply(text) {
+      const t = text.toLowerCase();
+      if (currentPhase === "Delivery" && (t.includes("clearance") || t.includes("ifr"))) {
+        return `${plan.callsign}, cleared to ${plan.arr} via flight planned route, runway ${plan.rwy}, initial climb ${plan.alt} feet, squawk ${plan.squawk}.`;
+      }
+      if (currentPhase === "Ground" && t.includes("push")) {
+        return `${plan.callsign}, push and start approved, face west, call ready to taxi.`;
+      }
+      if (currentPhase === "Ground" && t.includes("taxi")) {
+        return `${plan.callsign}, taxi to holding point runway ${plan.rwy}.`;
+      }
+      if (currentPhase === "Tower" && (t.includes("ready") || t.includes("takeoff") || t.includes("departure"))) {
+        return `${plan.callsign}, surface wind calm, runway ${plan.rwy} cleared for takeoff.`;
+      }
+      if (currentPhase === "Departure") {
+        return `${plan.callsign}, radar contact, climb flight level ${Math.round(plan.alt / 100)}.`;
+      }
+      if (currentPhase === "Approach" || t.includes("land") || t.includes("ils")) {
+        return `${plan.callsign}, cleared ILS approach runway ${plan.rwy}, report established.`;
+      }
+      return `${plan.callsign}, ${currentPhase} copy. Say again your request.`;
+    }
+
+    function speak(text) {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-GB';
+      utter.rate = 1.05;
+      utter.pitch = 0.9;
+      speechSynthesis.speak(utter);
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const rec = SpeechRec ? new SpeechRec() : null;
+    if (rec) {
+      rec.continuous = true;
+      rec.lang = 'en-GB';
+      rec.onresult = (e) => {
+        transcript = Array.from(e.results).map(r => r[0].transcript).join(' ');
+      };
+    } else {
+      addLog('atc', 'Speech recognition not supported in this browser. Use Safari on iOS.');
+    }
+
+    function startPTT(e) {
+      if (e) e.preventDefault();
+      if (listening || !rec) return;
+      listening = true;
+      transcript = "";
+      pttBtn.classList.add('listening');
+      pttBtn.innerText = "TRANSMITTING...";
+      rec.start();
+    }
+
+    function stopPTT(e) {
+      if (e) e.preventDefault();
+      if (!listening || !rec) return;
+      listening = false;
+      pttBtn.classList.remove('listening');
+      pttBtn.innerText = "Hold to Talk (PTT)";
+      rec.stop();
+      setTimeout(() => {
+        if (!transcript.trim()) return;
+        addLog('pilot', transcript);
+        const reply = generateATCReply(transcript);
+        addLog('atc', reply);
+        speak(reply);
+      }, 300);
+    }
+
+    pttBtn.addEventListener('touchstart', startPTT, { passive: false });
+    pttBtn.addEventListener('touchend', stopPTT, { passive: false });
+    pttBtn.addEventListener('mousedown', startPTT);
+    pttBtn.addEventListener('mouseup', stopPTT);
+  </script>
+</body>
+</html>
