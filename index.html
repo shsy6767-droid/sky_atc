@@ -7,9 +7,10 @@
   <style>
     body { font-family: -apple-system, system-ui, sans-serif; background: #0b0f19; color: #e2e8f0; margin: 0; padding: 16px; }
     .card { background: #131b2e; border: 1px solid #24304d; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
-    .row { display: flex; gap: 8px; }
-    input { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0b0f19; color: #fff; font-size: 16px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0b0f19; color: #fff; font-size: 15px; }
     button { padding: 10px 14px; border-radius: 8px; border: none; background: #2563eb; color: #fff; font-weight: 600; font-size: 15px; }
+    .apply-btn { width: 100%; margin-top: 10px; }
     .phases { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .phase-btn { background: #1e293b; border: 1px solid #334155; font-size: 14px; padding: 8px 12px; }
     .phase-btn.active { background: #059669; border-color: #10b981; }
@@ -24,11 +25,16 @@
   <h2 style="margin: 0 0 12px 0;">DIY SkyLink ATC</h2>
 
   <div class="card">
-    <div class="row">
-      <input id="simbriefUser" placeholder="SimBrief Username" autocapitalize="none" />
-      <button onclick="loadSimBrief()">Load</button>
+    <div class="grid">
+      <input id="callsignInput" placeholder="Callsign (e.g. SPEEDBIRD 123)" />
+      <input id="squawkInput" placeholder="Squawk (e.g. 4215)" />
+      <input id="depInput" placeholder="Dep ICAO (e.g. EGCC)" autocapitalize="characters" />
+      <input id="arrInput" placeholder="Arr ICAO (e.g. EGLL)" autocapitalize="characters" />
+      <input id="rwyInput" placeholder="Runway (e.g. 23R)" autocapitalize="characters" />
+      <input id="altInput" placeholder="Init Alt ft (e.g. 6000)" inputmode="numeric" />
     </div>
-    <p id="planInfo" style="color:#94a3b8; font-size:13px; margin:10px 0 0 0;">No flight plan loaded yet.</p>
+    <button class="apply-btn" onclick="applyFlightPlan()">Save Flight Details</button>
+    <p id="planInfo" style="color:#94a3b8; font-size:13px; margin:10px 0 0 0;">SPEEDBIRD 123 | EGCC RWY 23R -> EGLL | 6000ft | SQ 4215</p>
   </div>
 
   <div class="card">
@@ -68,24 +74,24 @@
       addLog('atc', `Switched to ${plan.dep} ${phase}.`);
     }
 
-    async function loadSimBrief() {
-      const user = document.getElementById('simbriefUser').value.trim();
-      if (!user) return;
-      document.getElementById('planInfo').innerText = "Loading...";
-      try {
-        const res = await fetch(`https://www.simbrief.com/api/xml.fetcher.php?username=${encodeURIComponent(user)}&json=1`);
-        const data = await res.json();
-        plan.callsign = data.atc?.callsign || "CALLSIGN";
-        plan.dep = data.origin?.icao_code || "EGCC";
-        plan.arr = data.destination?.icao_code || "EGLL";
-        plan.rwy = data.origin?.plan_rwy || "23R";
-        plan.alt = data.general?.initial_altitude || "6000";
-        document.getElementById('planInfo').innerText =
-          `${plan.callsign} | ${plan.dep} RWY ${plan.rwy} → ${plan.arr} | FL${Math.round(plan.alt / 100)}`;
-        addLog('atc', `Plan loaded for ${plan.callsign}. Ready on ${currentPhase}.`);
-      } catch (e) {
-        document.getElementById('planInfo').innerText = "Failed to load. Check SimBrief username & internet.";
-      }
+    function applyFlightPlan() {
+      const cs = document.getElementById('callsignInput').value.trim().toUpperCase();
+      const sq = document.getElementById('squawkInput').value.trim();
+      const dep = document.getElementById('depInput').value.trim().toUpperCase();
+      const arr = document.getElementById('arrInput').value.trim().toUpperCase();
+      const rwy = document.getElementById('rwyInput').value.trim().toUpperCase();
+      const alt = document.getElementById('altInput').value.trim();
+
+      if (cs) plan.callsign = cs;
+      if (sq) plan.squawk = sq;
+      if (dep) plan.dep = dep;
+      if (arr) plan.arr = arr;
+      if (rwy) plan.rwy = rwy;
+      if (alt) plan.alt = alt;
+
+      document.getElementById('planInfo').innerText =
+        `${plan.callsign} | ${plan.dep} RWY ${plan.rwy} -> ${plan.arr} | ${plan.alt}ft | SQ ${plan.squawk}`;
+      addLog('atc', `Updated details for ${plan.callsign}. Ready on ${currentPhase}.`);
     }
 
     function generateATCReply(text) {
@@ -103,7 +109,7 @@
         return `${plan.callsign}, surface wind calm, runway ${plan.rwy} cleared for takeoff.`;
       }
       if (currentPhase === "Departure") {
-        return `${plan.callsign}, radar contact, climb flight level ${Math.round(plan.alt / 100)}.`;
+        return `${plan.callsign}, radar contact, climb ${plan.alt} feet.`;
       }
       if (currentPhase === "Approach" || t.includes("land") || t.includes("ils")) {
         return `${plan.callsign}, cleared ILS approach runway ${plan.rwy}, report established.`;
